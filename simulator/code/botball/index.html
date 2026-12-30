@@ -1,0 +1,153 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Botball simulator · Leon Zhao</title>
+<meta name="description" content="Write C for two Botball robots, watch them run a whole match on the 2026 Stack Attack board, and see the speeds, forces and positions behind every move.">
+<link rel="icon" href="/logo.png">
+<link rel="stylesheet" href="style.css?v=7">
+<script type="importmap">{"imports":{"three":"/car/vendor/three/three.module.js","three/addons/":"/car/vendor/three/addons/"}}</script>
+</head>
+<body>
+<div id="bar">
+  <span class="grp"><b>Botball simulator</b></span>
+  <span class="grp"><button id="run" class="go" disabled>Run</button><button id="drive" disabled>Drive</button><button id="pause" disabled>Pause</button><button id="reset" disabled>Reset</button></span>
+  <label class="grp">Speed <select id="speed"><option value=".5">½×</option><option value="1" selected>1×</option><option value="2">2×</option><option value="4">4×</option><option value="8">8×</option></select></label>
+  <span class="grp" role="group" aria-label="Robot">Robot <button data-sel="0" class="pick0" aria-pressed="true">1</button><button data-sel="1" class="pick1" aria-pressed="false">2</button></span>
+  <span class="grp" role="group" aria-label="Camera">View <button data-view="table" aria-pressed="true">Table</button><button data-view="top" aria-pressed="false">Top</button><button data-view="follow" aria-pressed="false">Follow</button><button data-view="eye" aria-pressed="false">Robot</button></span>
+  <span class="grp"><button id="vectors" aria-pressed="true">Vectors</button><button id="names" aria-pressed="false">Names</button></span>
+</div>
+<main id="app">
+  <div id="left">
+    <section id="stage" aria-label="The game table">
+      <p class="key" id="vkey"><i style="background:#2e8b57"></i>robot 1 <i style="background:#a83279"></i>robot 2 <i style="background:#2a78d6"></i>left push <i style="background:#c2410c"></i>right push <i style="background:#6a7076"></i>turning circle</p>
+      <div class="pad" id="pad" hidden>
+        <div class="claws"><button data-claw="clawL" id="padA">Left claw <kbd>Q</kbd></button><button data-claw="clawR" id="padB">Right claw <kbd>E</kbd></button><button data-key="feed" id="padC" hidden>Let one out <kbd>R</kbd></button></div>
+        <div class="dirs"><button data-key="up" aria-label="Forward">▲</button><button data-key="left" aria-label="Turn left">◀</button><button data-key="down" aria-label="Back">▼</button><button data-key="right" aria-label="Turn right">▶</button></div>
+      </div>
+      <p class="tip" id="tip" hidden>Drag a robot to place it, or its blue handle to turn it.</p>
+    </section>
+    <div id="below">
+      <section><h2>Map <span><i style="background:#555"></i>simulated</span><span><i class="dash"></i>predicted from the wheels</span></h2><canvas id="map" role="img" aria-label="Map of our half of the board with both robots' paths"></canvas></section>
+      <section id="graphs"><h2>Wheel speed, in/s, <span id="which">robot 1</span> <span><i style="background:#2a78d6"></i>left</span><span><i style="background:#c2410c"></i>right</span></h2><canvas id="gSpeed" role="img" aria-label="Wheel speeds over the last 12 seconds"></canvas><h2>Line sensors <span>over 1500 is black</span></h2><canvas id="gEyes" role="img" aria-label="Line sensor readings over the last 12 seconds"></canvas></section>
+    </div>
+  </div>
+
+  <div id="mid">
+  <nav class="tabs" role="tablist"><button role="tab" data-mid="calc" aria-selected="true">Numbers</button><button role="tab" data-mid="debug" aria-selected="false">Debug</button><button role="tab" data-mid="wheels" aria-selected="false">Wheels</button></nav>
+  <div id="calc" aria-label="Calculations">
+    <div class="src"><h2>Where the numbers come from</h2>
+      <p>From the official 2026 drawings: the table, lines, pipes, docks, boxes and pieces, and the score sheet.</p>
+      <p>From the controller's own published code: how motor() holds a speed, how the counters and servos behave.</p>
+      <p>The robot dimensions are approximate. The weights of the robots and game pieces are estimates. The simulation assumes a wheel grip of 0.95 and a speed of 11.6 in/s at full power.</p></div>
+  </div>
+
+  <div id="debug" hidden aria-label="Debug">
+    <p class="acts"><button id="dNext" title="Run to the next line that takes time (F10)">Next line</button><button id="dGo" hidden>Go on</button><button id="dTest">Test 10 runs</button></p>
+    <div id="dHeld" hidden></div>
+    <progress id="dBar" max="1" value="0" hidden></progress><p id="dSay" role="status"></p><p id="dRuns"></p>
+    <div id="dChartBox" hidden><h2>How far apart the runs end, in</h2><canvas id="dChart" role="img" aria-label="How far apart the test runs end after each line"></canvas><p class="hint">Line: the middle run. Shaded: the worst. Dashed: your limit. ▲ marks a line that checks a sensor.</p></div>
+    <div id="dFixBox" hidden><h2>What to change</h2><ul id="dFix"></ul></div>
+    <details id="slip"><summary><h2>Random slip: <span id="slipState">off</span></h2></summary>
+      <p>Real wheels lose a little of every move, never the same amount twice. With this on, each line gets its own loss, picked from these ranges.</p>
+      <label><span><input type="checkbox" id="slipOn"> Use it when I press Run</span></label>
+      <div class="rng"><span>Distance</span><input type="number" id="sD0" step="0.1" aria-label="Distance, lowest"> to <input type="number" id="sD1" step="0.1" aria-label="Distance, highest"><u>%</u><span>Turns</span><input type="number" id="sT0" step="0.1" aria-label="Turns, lowest"> to <input type="number" id="sT1" step="0.1" aria-label="Turns, highest"><u>%</u><span>Curve</span><input type="number" id="sC0" step="0.1" aria-label="Curve, lowest"> to <input type="number" id="sC1" step="0.1" aria-label="Curve, highest"><u>°/ft</u></div>
+      <p id="slipNote"></p>
+      <h3>Set it from the real robot</h3>
+      <p>Run the same move several times and measure where the robot stops.</p>
+      <label>Move <select id="meKind"><option value="dist">Drive straight</option><option value="turn">Turn on the spot</option><option value="curve">Curve while driving straight</option></select></label>
+      <label>Asked for <input type="number" id="meAsk" min="1" step="1"><u id="meAskU">in</u></label>
+      <label class="wide">Measured <input type="text" id="meGot" autocomplete="off"></label>
+      <button id="meUse">Use these results</button><p id="meSay" role="status"></p>
+    </details>
+    <h2 class="list">Line by line</h2>
+    <p class="lim">Mark a line when it is off by <input type="number" id="limIn" step="0.1" aria-label="Limit in inches"> in or <input type="number" id="limDeg" step="0.5" aria-label="Limit in degrees">°. Tests use <input type="number" id="runsN" step="1" aria-label="How many test runs"> runs.</p>
+    <p id="dEmpty">Press Run to fill this in. Predicted is what the wheels alone say, as if nothing ever slipped. Simulated is what the robot did with grip, weight and everything it bumps. Click a line number in the code to stop there.</p>
+    <p id="dHead" hidden><i>Predicted</i><i>Simulated</i><i>Off by</i></p>
+    <div id="dList"></div><p id="dQuiet" class="hint"></p>
+  </div>
+
+  <div id="wheels" hidden aria-label="Wheels">
+    <h2>Wheel speed</h2>
+    <p>How fast each wheel spins, as a share of normal. It works during a run too. The motor counters follow the real wheel, so code that compares them can correct a slow side.</p>
+    <div class="wh"><label for="spL"><i style="background:#2a78d6"></i>Left</label><input type="range" id="spL" min="0" max="150" step="1"><span><input type="number" id="snL" min="0" max="150" step="1" aria-label="Left wheel speed, percent">%</span><output id="soL"></output></div>
+    <div class="wh"><label for="spR"><i style="background:#c2410c"></i>Right</label><input type="range" id="spR" min="0" max="150" step="1"><span><input type="number" id="snR" min="0" max="150" step="1" aria-label="Right wheel speed, percent">%</span><output id="soR"></output></div>
+    <p id="spSay"></p><button id="spSame">Both back to 100%</button>
+    <h2>Spin them by hand</h2>
+    <p>Set each motor's power and watch the robot. No program needed.</p>
+    <div class="wh"><label for="pwL"><i style="background:#2a78d6"></i>Left</label><input type="range" id="pwL" min="-100" max="100" step="1" value="0"><output id="poL">0</output></div>
+    <div class="wh"><label for="pwR"><i style="background:#c2410c"></i>Right</label><input type="range" id="pwR" min="-100" max="100" step="1" value="0"><output id="poR">0</output></div>
+    <p id="pwSay"></p><button id="pwZero">Stop both wheels</button>
+  </div>
+  </div>
+
+  <aside id="panel">
+    <nav class="tabs" role="tablist"><button role="tab" data-tab="code" aria-selected="true">Code</button><button role="tab" data-tab="robot" aria-selected="false">Robot</button><button role="tab" data-tab="score" aria-selected="false">Score sheet</button></nav>
+
+    <section class="tab" id="tab-code">
+      <div class="units">
+      <div class="unit" data-bot="0">
+        <div class="head"><label class="r0"><input type="checkbox" checked aria-label="Robot 1 on the board"><b>1</b></label><select aria-label="Program for robot 1"></select><button class="undo" title="Put this program back as it was">Restore</button></div>
+        <p class="note"></p><span class="sort" hidden></span>
+        <div class="editor"><div class="gutter" aria-hidden="true"></div>
+          <div class="code"><div class="hi run" hidden></div><div class="hi bad" hidden></div><pre aria-hidden="true"></pre><textarea spellcheck="false" autocapitalize="off" autocomplete="off" autocorrect="off" wrap="off" aria-label="C program for robot 1"></textarea></div></div>
+      </div>
+      <div class="unit" data-bot="1">
+        <div class="head"><label class="r1"><input type="checkbox" checked aria-label="Robot 2 on the board"><b>2</b></label><select aria-label="Program for robot 2"></select><button class="undo" title="Put this program back as it was">Restore</button></div>
+        <p class="note"></p><span class="sort" hidden></span>
+        <div class="editor"><div class="gutter" aria-hidden="true"></div>
+          <div class="code"><div class="hi run" hidden></div><div class="hi bad" hidden></div><pre aria-hidden="true"></pre><textarea spellcheck="false" autocapitalize="off" autocomplete="off" autocorrect="off" wrap="off" aria-label="C program for robot 2"></textarea></div></div>
+      </div>
+      </div>
+      <div class="con"><div class="conhead"><span>Console</span><span class="btns" role="group" aria-label="Controller buttons"><button data-btn="a">A</button><button data-btn="b">B</button><button data-btn="c">C</button></span></div><div id="console" role="log"></div></div>
+    </section>
+
+    <section class="tab form" id="tab-robot" hidden>
+      <p class="kind" id="kind"></p>
+      <fieldset><legend>Starting place</legend>
+        <label>From the left edge <input type="number" id="stX" step="0.25"><u>in</u></label>
+        <label>From our edge <input type="number" id="stZ" step="0.25"><u>in</u></label>
+        <label>Turned right by <input type="number" id="stA" step="1"><u>°</u></label>
+        <p id="boxnote"></p>
+      </fieldset>
+      <fieldset><legend>Drive motors</legend>
+        <div class="two"><b>Left</b><b>Right</b>
+          <label>Port <input type="number" id="mLp" min="0" max="3"></label><label>Port <input type="number" id="mRp" min="0" max="3"></label>
+          <label>At 100 <input type="number" id="mLs" min="1" max="30" step="0.1"><u>in/s</u></label><label>At 100 <input type="number" id="mRs" min="1" max="30" step="0.1"><u>in/s</u></label>
+          <label>Forward <select id="mLd"><option value="1">positive</option><option value="-1">negative</option></select></label><label>Forward <select id="mRd"><option value="1">positive</option><option value="-1">negative</option></select></label>
+        </div>
+        <label>Between the wheels <input type="number" id="track" min="4" max="12" step="0.1"><u>in</u></label>
+      </fieldset>
+      <fieldset><legend>Line sensors</legend>
+        <div class="two"><label>Left port <input type="number" id="sLp" min="0" max="5"></label><label>Right port <input type="number" id="sRp" min="0" max="5"></label>
+        <label>Ahead <input type="number" id="sA" min="0" max="9" step="0.05"><u>in</u></label><label>Apart <input type="number" id="sW" min="0.5" max="7" step="0.1"><u>in</u></label></div>
+        <label>Light sensor port <input type="number" id="lP" min="0" max="5"></label>
+      </fieldset>
+      <fieldset id="fClaws"><legend>Claws</legend>
+        <div class="two"><label>Left port <input type="number" id="vLp" min="0" max="3"></label><label>Right port <input type="number" id="vRp" min="0" max="3"></label>
+        <label>Left shut <input type="number" id="vLc" min="0" max="2047"></label><label>Right shut <input type="number" id="vRc" min="0" max="2047"></label></div>
+        <label id="liRow"><span><input type="checkbox" id="liOn"> Claws ride on a lift, port</span> <input type="number" id="liP" min="0" max="3"></label>
+      </fieldset>
+      <fieldset id="fDrums" hidden><legend>Drum arm</legend>
+        <div class="two"><label>Arm servo <input type="number" id="aP" min="0" max="3"></label><label>Up at <input type="number" id="aU" min="0" max="1500"></label>
+        <label>Flap servo <input type="number" id="fP" min="0" max="3"></label><label>Open at <input type="number" id="fO" min="0" max="2047"></label>
+        <label>Eye port <input type="number" id="eP" min="0" max="5"></label><label>Hooked at <input type="number" id="fH" min="0" max="2047"></label>
+        <label>Feed motor <input type="number" id="dP" min="0" max="3"></label><label>A drum is <input type="number" id="dT" min="100" max="5000"></label></div>
+      </fieldset>
+      <fieldset><legend>Game pieces</legend>
+        <p>The judges shuffle the crate stacks, the large crates and the drums before each match.</p>
+        <button id="shuffle">Shuffle</button> <button id="defaults">Reset this robot</button>
+      </fieldset>
+    </section>
+
+    <section class="tab" id="tab-score" hidden>
+      <table class="sheet"><thead><tr><th>Area</th><th>Points</th><th>×</th><th>Total</th></tr></thead><tbody id="rows"></tbody><tfoot><tr><td colspan="3">Total</td><td id="total">0</td></tr></tfoot></table>
+      <p class="note" id="scorenote">Counted from where the pieces lie, by the 2026 score sheet. Not an official score.</p>
+    </section>
+  </aside>
+</main>
+<div id="status"><span class="lamp" id="lamp" title="Starting light"></span><b id="clock">2:00</b><span id="state" role="status">Loading the board</span><span id="now"></span><span class="pts"><i id="pts">0</i> points</span></div>
+<script type="module" src="js/main.js?v=7"></script>
+</body>
+</html>
